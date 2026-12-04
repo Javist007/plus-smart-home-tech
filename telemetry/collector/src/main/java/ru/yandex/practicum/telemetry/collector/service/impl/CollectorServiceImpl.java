@@ -8,6 +8,8 @@ import ru.yandex.practicum.telemetry.collector.models.hub.HubEvent;
 import ru.yandex.practicum.telemetry.collector.models.sensor.SensorEvent;
 import ru.yandex.practicum.telemetry.collector.service.CollectorService;
 
+import java.util.concurrent.CompletableFuture;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -16,14 +18,12 @@ public class CollectorServiceImpl implements CollectorService {
     private final KafkaEventProducer kafkaProducer;
 
     @Override
-    public void publish(HubEvent event) {
-        kafkaProducer.sendHubEvent(event);
-        log.info("Событие Hub отправлено");
+    public CompletableFuture<Void> publish(HubEvent event) {
+        return kafkaProducer.sendHubEvent(event);
     }
 
     @Override
-    public void publish(SensorEvent event) {
-        kafkaProducer.sendSensorEvent(event);
-        log.info("Сенсорное событие, отправленное");
+    public CompletableFuture<Void> publish(SensorEvent event) {
+        return kafkaProducer.sendSensorEvent(event);
     }
 }

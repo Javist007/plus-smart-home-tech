@@ -1,5 +1,6 @@
 package ru.yandex.practicum.telemetry.collector.models.sensor.model;
 
+import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -10,8 +11,12 @@ import ru.yandex.practicum.telemetry.collector.models.sensor.enums.SensorEventTy
 @Setter
 @ToString(callSuper = true)
 public class TemperatureSensorEvent extends SensorEvent {
-    private int temperatureC;
-    private int temperatureF;
+
+    @NotNull
+    private Integer temperatureC;
+
+    @NotNull
+    private Integer temperatureF;
 
     @Override
     public SensorEventType getType() {

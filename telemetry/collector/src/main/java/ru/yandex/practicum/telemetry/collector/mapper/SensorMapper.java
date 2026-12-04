@@ -44,7 +44,7 @@ public class SensorMapper {
 
     private static MotionSensorAvro toMotionAvro(MotionSensorEvent e) {
         return MotionSensorAvro.newBuilder()
-                .setMotion(e.isMotion())
+                .setMotion(e.getMotion())
                 .setLinkQuality(e.getLinkQuality())
                 .setVoltage(e.getVoltage())
                 .build();
@@ -52,7 +52,7 @@ public class SensorMapper {
 
     private static SwitchSensorAvro toSwitchAvro(SwitchSensorEvent e) {
         return SwitchSensorAvro.newBuilder()
-                .setState(e.isState())
+                .setState(e.getState())
                 .build();
     }
 

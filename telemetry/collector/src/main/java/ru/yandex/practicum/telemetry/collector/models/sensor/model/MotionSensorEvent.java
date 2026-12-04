@@ -1,5 +1,6 @@
 package ru.yandex.practicum.telemetry.collector.models.sensor.model;
 
+import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -10,9 +11,15 @@ import ru.yandex.practicum.telemetry.collector.models.sensor.enums.SensorEventTy
 @Setter
 @ToString(callSuper = true)
 public class MotionSensorEvent extends SensorEvent {
-    private int linkQuality;
-    private boolean motion;
-    private int voltage;
+
+    @NotNull
+    private Integer linkQuality;
+
+    @NotNull
+    private Boolean motion;
+
+    @NotNull
+    private Integer voltage;
 
     @Override
     public SensorEventType getType() {

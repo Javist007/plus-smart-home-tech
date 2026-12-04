@@ -12,6 +12,8 @@ import ru.yandex.practicum.telemetry.collector.models.Event;
 import ru.yandex.practicum.telemetry.collector.models.hub.HubEvent;
 import ru.yandex.practicum.telemetry.collector.models.sensor.SensorEvent;
 
+import java.util.concurrent.CompletableFuture;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -20,26 +22,33 @@ public class KafkaEventProducer {
     private final Producer<String, SpecificRecordBase> producer;
     private final KafkaSettings settings;
 
-    public void sendSensorEvent(SensorEvent event) {
-        send(settings.sensorsTopic(), event, SensorMapper.toAvro(event));
+    public CompletableFuture<Void> sendSensorEvent(SensorEvent event) {
+        return send(settings.sensorsTopic(), event, SensorMapper.toAvro(event));
     }
 
-    public void sendHubEvent(HubEvent event) {
-        send(settings.hubsTopic(), event, HubMapper.toAvro(event));
+    public CompletableFuture<Void> sendHubEvent(HubEvent event) {
+        return send(settings.hubsTopic(), event, HubMapper.toAvro(event));
     }
 
-    private void send(String topic, Event event, SpecificRecordBase value) {
+    private CompletableFuture<Void> send(String topic, Event event, SpecificRecordBase value) {
         long timestamp = event.getTimestamp().toEpochMilli();
         Long recordTimestamp = timestamp >= 0 ? timestamp : null;
+
         ProducerRecord<String, SpecificRecordBase> record =
                 new ProducerRecord<>(topic, null, recordTimestamp, event.getHubId(), value);
+
+        CompletableFuture<Void> completable = new CompletableFuture<>();
+
         producer.send(record, (metadata, exception) -> {
-            if (exception != null) {
-                log.error("Не удалось отправить сообщение в тему {} с ключом {}", topic, event.getHubId(), exception);
-            } else {
+            if (exception == null) {
+                completable.complete(null);
                 log.info("Сообщение отправлено в тему {} раздел {} смещение {} с ключом {}",
                         metadata.topic(), metadata.partition(), metadata.offset(), event.getHubId());
+            } else {
+                completable.completeExceptionally(exception);
+                log.error("Не удалось отправить сообщение в тему {} с ключом {}", topic, event.getHubId(), exception);
             }
         });
+        return completable;
     }
 }
