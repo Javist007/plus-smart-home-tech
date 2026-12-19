@@ -84,3 +84,10 @@ enum ConditionOperationProto {
   GREATER_THAN = 1;
   LOWER_THAN = 2;
 }
+
+message DeviceActionRequest {
+  string hub_id = 1;
+  string scenario_name = 2;
+  DeviceActionProto action = 3;
+  google.protobuf.Timestamp timestamp = 4;
+}
