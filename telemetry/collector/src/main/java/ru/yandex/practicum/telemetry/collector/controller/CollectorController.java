@@ -1,34 +1,71 @@
 package ru.yandex.practicum.telemetry.collector.controller;
 
-import jakarta.validation.Valid;
+import com.google.protobuf.Empty;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-import ru.yandex.practicum.telemetry.collector.models.hub.HubEvent;
-import ru.yandex.practicum.telemetry.collector.models.sensor.SensorEvent;
-import ru.yandex.practicum.telemetry.collector.service.CollectorService;
+import net.devh.boot.grpc.server.service.GrpcService;
+import org.apache.kafka.common.KafkaException;
+import org.apache.kafka.common.errors.InvalidTimestampException;
+import org.apache.kafka.common.errors.SerializationException;
+import ru.yandex.practicum.grpc.telemetry.collector.CollectorControllerGrpc;
+import ru.yandex.practicum.grpc.telemetry.event.HubEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.SensorEventProto;
+import ru.yandex.practicum.telemetry.collector.service.TelemetryService;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
-@RestController
-@RequestMapping("/events")
-@RequiredArgsConstructor
 @Slf4j
-public class CollectorController {
-    private final CollectorService collectorService;
+@GrpcService
+@RequiredArgsConstructor
+public class CollectorController extends CollectorControllerGrpc.CollectorControllerImplBase {
 
-    @PostMapping("/sensors")
-    public CompletableFuture<Void> collectSensorsEvent(@Valid @RequestBody SensorEvent sensorEvent) {
-        log.info("CollectorController publish sensorEvent={}", sensorEvent);
-        return collectorService.publish(sensorEvent);
+    private final TelemetryService telemetryService;
+
+    @Override
+    public void collectSensorEvent(SensorEventProto event, StreamObserver<Empty> response) {
+        processRequest(() -> telemetryService.processSensorEvent(event), response);
     }
 
-    @PostMapping("/hubs")
-    public CompletableFuture<Void> collectHubsEvent(@Valid @RequestBody HubEvent hubEvent) {
-        log.info("CollectorController publish hubEvent={}", hubEvent);
-        return collectorService.publish(hubEvent);
+    @Override
+    public void collectHubEvent(HubEventProto event, StreamObserver<Empty> response) {
+        processRequest(() -> telemetryService.processHubEvent(event), response);
+    }
+
+    private void processRequest(Supplier<CompletableFuture<Void>> action, StreamObserver<Empty> response) {
+        try {
+            action.get().whenComplete((unused, error) -> {
+                if (error != null) {
+                    handleError(response, error);
+                } else {
+                    response.onNext(Empty.getDefaultInstance());
+                    response.onCompleted();
+                }
+            });
+        } catch (Exception e) {
+            response.onError(mapToGrpcStatus(e));
+        }
+    }
+
+    private void handleError(StreamObserver<Empty> response, Throwable error) {
+        log.warn("Ошибка при публикации события в Kafka", error);
+        response.onError(mapToGrpcStatus(error));
+    }
+
+    private StatusRuntimeException mapToGrpcStatus(Throwable error) {
+        if (error instanceof IllegalArgumentException || error instanceof InvalidTimestampException) {
+            return Status.INVALID_ARGUMENT.withDescription(error.getMessage()).asRuntimeException();
+        }
+
+        return switch (error) {
+            case SerializationException ignored ->
+                    Status.INTERNAL.withDescription("Ошибка сериализации данных").asRuntimeException();
+            case KafkaException ignored ->
+                    Status.UNAVAILABLE.withDescription("Сервис Kafka недоступен").asRuntimeException();
+            default -> Status.INTERNAL.withDescription("Внутренняя ошибка сервера").asRuntimeException();
+        };
     }
 }
