@@ -65,7 +65,7 @@ public class AnalyzerRunner implements ApplicationRunner {
             try {
                 hubThread.join();
                 snapThread.join();
-            } catch (InterruptedException e) {
+            } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
             }
         }));
@@ -95,8 +95,8 @@ public class AnalyzerRunner implements ApplicationRunner {
                     ));
                 }
             }
-        } catch (RuntimeException e) {
-            failure = e;
+        } catch (RuntimeException exception) {
+            failure = exception;
             stopping = true;
         }
     }
@@ -104,23 +104,40 @@ public class AnalyzerRunner implements ApplicationRunner {
     private void consumeSnapshots() {
         try (KafkaConsumer<String, SensorsSnapshotAvro> consumer = createSnapshotConsumer()) {
             consumer.subscribe(List.of(settings.snapshots().topic()));
+
             while (!stopping) {
-                ConsumerRecords<String, SensorsSnapshotAvro> recs = consumer.poll(Duration.ofMillis(POLL_TIMEOUT_MS));
-                for (ConsumerRecord<String, SensorsSnapshotAvro> r : recs) {
+                ConsumerRecords<String, SensorsSnapshotAvro> records =
+                        consumer.poll(Duration.ofMillis(POLL_TIMEOUT_MS));
+
+                if (records.isEmpty()) continue;
+
+                Map<TopicPartition, OffsetAndMetadata> pendingOffsets = new HashMap<>();
+
+                for (ConsumerRecord<String, SensorsSnapshotAvro> record : records) {
                     if (stopping) break;
-                    List<DeviceActionRequest> cmds = evaluator.evaluate(r.value());
-                    for (DeviceActionRequest cmd : cmds) {
-                        sendCommand(cmd);
+
+                    boolean ok = processSnapshot(record);
+                    if (ok) {
+                        pendingOffsets.put(
+                                new TopicPartition(record.topic(), record.partition()),
+                                new OffsetAndMetadata(record.offset() + 1));
                     }
-                    consumer.commitSync(Map.of(
-                            new TopicPartition(r.topic(), r.partition()),
-                            new OffsetAndMetadata(r.offset() + 1)
-                    ));
+                }
+
+                if (!pendingOffsets.isEmpty()) {
+                    consumer.commitAsync(pendingOffsets, (offsets, exception) -> {
+                        if (exception != null) {
+                            log.warn("Не удалось зафиксировать offset после обработки снимков", exception);
+                        } else {
+                            log.debug("Отправлены offsets: {}", offsets);
+                        }
+                    });
                 }
             }
-        } catch (RuntimeException e) {
-            failure = e;
+        } catch (RuntimeException exception) {
+            failure = exception;
             stopping = true;
+            log.error("Непредвиденная ошибка при чтении снимков", exception);
         }
     }
 
@@ -131,12 +148,12 @@ public class AnalyzerRunner implements ApplicationRunner {
             try {
                 router.withDeadlineAfter(GRPC_DEADLINE_SEC, TimeUnit.SECONDS).handleDeviceAction(request);
                 return;
-            } catch (StatusRuntimeException e) {
-                if (e.getStatus().getCode() == Code.UNAVAILABLE) {
-                    log.warn("Hub Router недоступен: {}. Повторяем через {} ms", e.getMessage(), delayMs);
+            } catch (StatusRuntimeException exception) {
+                if (exception.getStatus().getCode() == Code.UNAVAILABLE) {
+                    log.warn("Hub Router недоступен: {}. Повторяем через {} ms", exception.getMessage(), delayMs);
                 } else {
-                    log.error("Не удалось отправить команду: {}", e.getMessage(), e);
-                    throw e;
+                    log.error("Не удалось отправить команду: {}", exception.getMessage(), exception);
+                    throw exception;
                 }
             } catch (RuntimeException e) {
                 log.error("Непредвиденная ошибка при отправке команды: {}", e.getMessage(), e);
@@ -144,9 +161,9 @@ public class AnalyzerRunner implements ApplicationRunner {
 
             try {
                 Thread.sleep(delayMs);
-            } catch (InterruptedException ie) {
+            } catch (InterruptedException interruptedException) {
                 Thread.currentThread().interrupt();
-                throw new IllegalStateException(ie);
+                throw new IllegalStateException(interruptedException);
             }
             delayMs = Math.min(delayMs * 2, MAX_BACKOFF_MS);
         }
@@ -173,5 +190,18 @@ public class AnalyzerRunner implements ApplicationRunner {
                 new StringDeserializer(),
                 new SensorsSnapshotDeserializer()
         );
+    }
+
+    private boolean processSnapshot(ConsumerRecord<String, SensorsSnapshotAvro> record) {
+        try {
+            List<DeviceActionRequest> cmds = evaluator.evaluate(record.value());
+            for (DeviceActionRequest cmd : cmds) {
+                sendCommand(cmd);
+            }
+            return true;
+        } catch (Exception exception) {
+            log.error("Ошибка при обработке снимка {} из топика {}", record.key(), record.topic(), exception);
+            return false;
+        }
     }
 }
